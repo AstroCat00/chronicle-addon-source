@@ -1146,6 +1146,22 @@ end)
 table.insert(ns.onLogin, function()
     if not QuestFrame then return end
     local layer = ns.Overlay(QuestFrame)
+    -- the buttons grow, shrink and move with the quest window when it is scaled (MoveAny, the window's own scale):
+    -- the layer sits on UIParent, so it takes on the quest window's scale here (thanks AstroCat)
+    do
+        local function fitScale()
+            local s = QuestFrame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+            if s > 0 and math.abs(layer:GetScale() - s) > 0.001 then layer:SetScale(s) end
+        end
+        local wait = 0
+        layer:HookScript("OnShow", fitScale)
+        layer:HookScript("OnUpdate", function(_, dt)
+            wait = wait - dt
+            if wait > 0 then return end
+            wait = 0.2
+            fitScale()
+        end)
+    end
     btn = CreateFrame("Button", nil, layer, "UIPanelButtonTemplate")
     btn:SetSize(70, 20); ns.FitButton(btn)
     -- where it sits: the top right of the quest window, or where you moved it (shift-drag; it overlapped other

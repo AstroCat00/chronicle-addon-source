@@ -60,37 +60,75 @@ local function create(host)
     -- docks outside the whole map window, level with the quest page
     local classic = host == QuestLogFrame
     local edge = classic and host or (WorldMapFrame or host)
-    local function dock()
-        local pos = ns.settings.storyLogPos3
-        p:ClearAllPoints()
-        if pos then
-            p:SetPoint("TOPLEFT", edge, "TOPRIGHT", pos[1], pos[2])
-        elseif classic then
-            p:SetPoint("TOPLEFT", host, "TOPRIGHT", -33, -14)
-        else
-            p:SetPoint("LEFT", edge, "RIGHT", 2, 0)
-            p:SetPoint("TOP", host, "TOP", 0, 0)
-        end
+    -- The panel sits on a full-scale overlay while the map window can be scaled (MapUtils, MoveAny), so dragging it
+    -- with the game's StartMoving and measuring the drop with the map's numbers made it jump while dragged and land
+    -- in the wrong place (thanks AstroCat). Every position is worked out in the panel's own units, the panel follows
+    -- the mouse itself while dragged, and it always hangs from one point: its top left, beside the map's top right.
+    -- A spot saved before 1.6.3 (storyLogPos3) was measured the old way, so it starts docked again (storyLogPos4).
+    local function mine(frame, v) -- another frame's position in this panel's units
+        local s = p:GetEffectiveScale()
+        return v and s and s > 0 and v * frame:GetEffectiveScale() / s or nil
     end
-    dock()
-    p:EnableMouse(true); p:SetMovable(true); p:SetClampedToScreen(true); p:RegisterForDrag("LeftButton")
-    p:SetScript("OnDragStart", p.StartMoving)
-    p:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        local dx, dy = self:GetLeft() - edge:GetRight(), self:GetTop() - edge:GetTop()
-        -- dropped close to its place beside the window: it snaps back into the dock
-        local x0, y0 = 2, (host:GetTop() or 0) - (edge:GetTop() or 0)
-        if classic then x0, y0 = -33, -14 end
-        if math.abs(dx - x0) < 25 and math.abs(dy - y0) < 25 then
-            ns.settings.storyLogPos3 = nil
-        else
-            ns.settings.storyLogPos3 = { dx, dy }
+    local function home() -- the docked spot, as an offset from the map's top right
+        if classic then return -33, -14 end
+        local ht, et = mine(host, host:GetTop()), mine(edge, edge:GetTop())
+        return 2, (ht and et) and (ht - et) or 0
+    end
+    local function dock(force) -- one anchor only; skipped when nothing moved
+        local pos = ns.settings.storyLogPos4
+        local x, y
+        if pos then x, y = pos[1], pos[2] else x, y = home() end
+        local at = p.dockedAt
+        if not force and at and math.abs(at[1] - x) < 0.5 and math.abs(at[2] - y) < 0.5 then return end
+        p:ClearAllPoints()
+        p:SetPoint("TOPLEFT", edge, "TOPRIGHT", x, y)
+        p.dockedAt = { x, y }
+    end
+    p.Dock = dock
+    dock(true)
+    -- the map window resized or rescaled (MapUtils' grip): the docked spot follows
+    edge:HookScript("OnSizeChanged", function() if not p.dragging then dock() end end)
+    if host ~= edge then host:HookScript("OnSizeChanged", function() if not p.dragging then dock() end end) end
+    p:EnableMouse(true); p:SetClampedToScreen(true); p:RegisterForDrag("LeftButton")
+    -- dragged by following the mouse
+    local mover = CreateFrame("Frame", nil, p); mover:Hide()
+    mover:SetScript("OnUpdate", function()
+        local d = p.dragging
+        if not d or not IsMouseButtonDown("LeftButton") then
+            if d then p:GetScript("OnDragStop")(p) end
+            return
         end
-        dock()
+        local cx, cy = GetCursorPosition()
+        local s = p:GetEffectiveScale()
+        local x, y = d.x + (cx - d.cx) / s, d.y + (cy - d.cy) / s
+        p:ClearAllPoints()
+        p:SetPoint("TOPLEFT", edge, "TOPRIGHT", x, y)
+        p.dockedAt = { x, y }
+    end)
+    p:SetScript("OnDragStart", function(self)
+        local cx, cy = GetCursorPosition()
+        local at = self.dockedAt or { home() }
+        self.dragging = { x = at[1], y = at[2], cx = cx, cy = cy }
+        mover:Show()
+    end)
+    p:SetScript("OnDragStop", function(self)
+        local d = self.dragging
+        if not d then return end
+        self.dragging = nil
+        mover:Hide()
+        local at = self.dockedAt or { home() }
+        local x0, y0 = home()
+        -- dropped close to its place beside the window: it snaps back into the dock
+        if math.abs(at[1] - x0) < 25 and math.abs(at[2] - y0) < 25 then
+            ns.settings.storyLogPos4 = nil
+        else
+            ns.settings.storyLogPos4 = { math.floor(at[1] + 0.5), math.floor(at[2] + 0.5) }
+        end
+        dock(true)
     end)
     p:SetScript("OnMouseUp", function(_, button)
         if button == "RightButton" or (button == "LeftButton" and p.lastClick and GetTime() - p.lastClick < 0.35) then
-            ns.settings.storyLogPos3 = nil; dock()
+            ns.settings.storyLogPos4 = nil; dock(true)
         end
         p.lastClick = GetTime()
     end)
@@ -208,4 +246,5 @@ table.insert(ns.onLogin, function()
         update()
     end)
     panel:GetParent().onClose = function() shownFor = nil end -- the quest log closed (no hook on the game's window)
+    panel:GetParent().onOpen = function() if panel.Dock then panel.Dock(true) end end -- docked again as the quest log opens
 end)
